@@ -11,17 +11,40 @@ Needs the claude.ai Gmail connector (if its tools are missing or unauthenticated
 
 All tracker commands run from the project root and print JSON: `python tools/tracker.py ...`.
 
-## 1. Search
-`search_threads` with `pageSize: 50` and this query (adjust `newer_than`), following `nextPageToken` until there are no more pages:
+## 1. Search by sender, not by wording
+Rejection wording varies too much for body keywords to be the filter (a real one said "won't be proceeding with your application", under the subject "Thank you from Empowerly"). Search by who sent it and read the candidates. Run each query with `pageSize: 50` and follow `nextPageToken` until the pages run out. Use the default (minimal) view: it returns each thread's id, subject, sender and `messageCount`.
 
-`newer_than:<days>d -in:sent ("unfortunately" OR "not moving forward" OR "other candidates" OR "other applicants" OR "decided to pursue" OR "no longer being considered" OR "will not be moving" OR "not selected" OR "position has been filled" OR "regret to inform" OR "not be proceeding")`
+**A. ATS senders** (most employers; the sender is a no-reply address, the company is in the body):
 
-This keyword search is only a pre-filter. It also catches "we received your application" confirmations, which contain "If you are not selected…" boilerplate, so every thread must be read and judged.
+`newer_than:<days>d -in:sent from:(greenhouse-mail.io OR ashbyhq.com OR lever.co OR rippling.com OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR bamboohr.com OR workable.com OR gem.com OR dover.com OR wellfound.com OR cs-recruiters.com OR breezy.hr OR recruitee.com OR teamtailor.com OR pinpointhq.com OR jazz.co OR applytojob.com OR hire.trakstar.com)`
+
+**B. Company or recruiter senders** (Invoca, Otter, Figma, Tesla, and so on):
+
+`newer_than:<days>d -in:sent -from:(greenhouse-mail.io OR ashbyhq.com OR lever.co OR rippling.com OR myworkday.com OR workday.com OR linkedin.com OR indeed.com OR glassdoor.com OR handshake OR builtin.com OR nextdoor OR google.com) subject:(application OR applying OR applied OR candidacy OR "your interest" OR "thank you" OR update OR role OR position)`
+
+This also returns job-alert and recruiter-outreach mail (jobright.ai, cold recruiters). That is fine: it is read once, judged `other` and cached.
+
+**C. LinkedIn** (rejections arrive as "Your application to … at …"):
+
+`newer_than:<days>d -in:sent from:linkedin.com subject:("your application" OR "application to" OR "application update")`
+
+When a rejection or confirmation arrives from an ATS domain that none of these covers, add the domain to query A in this file.
+
+Merge the three result lists by thread id, then skip what has already been read:
+`python tools/tracker.py unreviewed --threads <id>:<messageCount>,<id>:<messageCount>,...`
+It returns the `unreviewed` ids, and only those get read. A thread whose `messageCount` grew since the last look comes back as unreviewed.
 
 ## 2. Read and classify
-`get_thread` (default plain-text format) for each thread. A thread is a **rejection** only if it tells the candidate that this application is over (not moving forward, other candidates, position filled). It is **not** a rejection if it is a receipt/confirmation, an interview invite or scheduling email, a "we'll keep your resume" newsletter, or just mentions rejection hypothetically. When unsure, don't mark it; list it in the report.
+`get_thread` (default plain-text format) for each unreviewed thread. A thread is a **rejection** only if it tells the candidate that this application is over (not moving forward, won't be proceeding, other candidates, position filled). Subjects are not reliable either way ("Thank you from X" and "Thank you for your interest in X" were rejections; "Thank you for applying to X" is usually a receipt), so decide from the body. Verdicts:
+- `rejection`: this application is over.
+- `confirmation`: a receipt or "we'll be in touch", including boilerplate such as "If you are not selected…".
+- `other`: job alerts, recruiter outreach, security or verification codes, interview invites or scheduling, newsletters.
+- `ambiguous`: can't tell. Don't mark the job; list it in the report.
 
-From each rejection take: company, the role title as written in the body (or subject), the email date (YYYY-MM-DD), and the thread id. The sender is usually an ATS (`no-reply@ashbyhq.com`, greenhouse-mail.io, lever.co), so take the company from the body or signature, never from the sender address.
+After classifying, record every verdict in one call so no thread is read twice:
+`python tools/tracker.py mark-reviewed --items <id>:<messageCount>:<verdict>,...`
+
+From each rejection take: company, the role title as written in the body (or subject), the email date (YYYY-MM-DD), and the thread id. The sender is usually an ATS (`no-reply@ashbyhq.com`, ats.rippling.com, greenhouse-mail.io, lever.co), so take the company from the body or signature, never from the sender address. If the body names only the company, take the role from the subject, or leave `--title` off and let `match-rejection` list the company's applied jobs.
 
 ## 3. Match
 `python tools/tracker.py match-rejection --company "<co>" --title "<role>" --thread <thread id>`
@@ -55,4 +78,4 @@ A rejected job with no `sheet_row` is picked up by `tracker.py unlogged` and log
 Close the sheet tab when finished.
 
 ## 6. Report
-Summarize: threads scanned; **rejections recorded** (company, role, email date, sheet row); **ambiguous** ones needing the user's call; confirmations/other emails skipped (count); rejections ignored because they match no tracked job (count only). Finish with `python tools/notify.py "check-rejections finished" "<n> rejections recorded"`.
+Summarize: threads found, how many were new (read) versus already reviewed; **rejections recorded** (company, role, email date, sheet row); **ambiguous** ones needing the user's call; confirmations/other emails skipped (count); rejections ignored because they match no tracked job (count only). Finish with `python tools/notify.py "check-rejections finished" "<n> rejections recorded"`.

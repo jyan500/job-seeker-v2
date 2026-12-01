@@ -11,6 +11,8 @@ Usage examples:
   python tools/tracker.py sheet-row 7          # what to type into the Google Sheet for job 7
   python tools/tracker.py mark-logged 7 --row 1802
   python tools/tracker.py unlogged             # applied/rejected jobs not yet in the sheet
+  python tools/tracker.py unreviewed --threads 1a2b:1,3c4d:2     # which Gmail threads still need reading
+  python tools/tracker.py mark-reviewed --items 1a2b:1:confirmation,3c4d:2:rejection
   python tools/tracker.py match-rejection --company Acme --title "Software Engineer" --thread 1a2b
   python tools/tracker.py mark-rejected 7 --on 2026-11-30 --thread 1a2b
   python tools/tracker.py rejections-to-log    # rejected jobs whose sheet row still says No Response
@@ -416,6 +418,53 @@ def cmd_unlogged(args, conn):
     return {"rows": [build_sheet_row(dict(r), fmt) for r in rows]}
 
 
+EMAIL_VERDICTS = ("rejection", "confirmation", "other", "ambiguous")
+
+
+def _parse_pairs(text: str, parts: int) -> list[list[str]]:
+    out = []
+    for item in (text or "").split(","):
+        item = item.strip()
+        if item:
+            bits = item.split(":")
+            out.append(bits + ["1"] * (parts - len(bits)) if len(bits) < parts else bits[:parts])
+    return out
+
+
+def cmd_unreviewed(args, conn):
+    """Of the given `thread_id:message_count` pairs, which still need reading?
+
+    A thread is reviewed once it is in email_threads with the same message count,
+    or is already the source of a recorded rejection.
+    """
+    pending, done = [], 0
+    for tid, count in _parse_pairs(args.threads, 2):
+        row = conn.execute("SELECT message_count FROM email_threads WHERE thread_id=?", (tid,)).fetchone()
+        if (row and row["message_count"] == int(count)) or conn.execute(
+            "SELECT 1 FROM jobs WHERE rejection_thread=?", (tid,)
+        ).fetchone():
+            done += 1
+        else:
+            pending.append(tid)
+    return {"unreviewed": pending, "already_reviewed": done}
+
+
+def cmd_mark_reviewed(args, conn):
+    n = 0
+    for tid, count, verdict in _parse_pairs(args.items, 3):
+        if verdict not in EMAIL_VERDICTS:
+            return {"updated": 0, "error": f"verdict must be one of {EMAIL_VERDICTS}, got {verdict!r}"}
+        conn.execute(
+            "INSERT INTO email_threads (thread_id, message_count, verdict) VALUES (?,?,?) "
+            "ON CONFLICT(thread_id) DO UPDATE SET message_count=excluded.message_count, "
+            "verdict=excluded.verdict, reviewed_at=datetime('now','localtime')",
+            (tid, int(count), verdict),
+        )
+        n += 1
+    conn.commit()
+    return {"updated": n}
+
+
 def cmd_match_rejection(args, conn):
     """Match a rejection email to the jobs we applied to. Read-only.
 
@@ -528,6 +577,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--row", type=int, required=True); sp.set_defaults(fn=cmd_mark_logged)
     sp = sub.add_parser("unlogged"); sp.set_defaults(fn=cmd_unlogged)
 
+    sp = sub.add_parser("unreviewed")
+    sp.add_argument("--threads", required=True, help="comma list of thread_id:message_count")
+    sp.set_defaults(fn=cmd_unreviewed)
+    sp = sub.add_parser("mark-reviewed")
+    sp.add_argument("--items", required=True,
+                    help="comma list of thread_id:message_count:verdict (rejection|confirmation|other|ambiguous)")
+    sp.set_defaults(fn=cmd_mark_reviewed)
     sp = sub.add_parser("match-rejection")
     sp.add_argument("--company", required=True); sp.add_argument("--title")
     sp.add_argument("--thread", help="Gmail thread id; reports already_processed if seen before")

@@ -32,6 +32,15 @@ CREATE INDEX IF NOT EXISTS ix_jobs_source_id
 CREATE INDEX IF NOT EXISTS ix_jobs_norm_key ON jobs(norm_key);
 CREATE INDEX IF NOT EXISTS ix_jobs_apply_url ON jobs(apply_url);
 
+-- Gmail threads already read by /check-rejections, so each email is read once.
+-- message_count lets a thread be re-read when a new message arrives in it.
+CREATE TABLE IF NOT EXISTS email_threads (
+    thread_id     TEXT PRIMARY KEY,
+    message_count INTEGER NOT NULL DEFAULT 1,
+    verdict       TEXT NOT NULL,
+    reviewed_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS accounts (
     domain      TEXT PRIMARY KEY,
     email       TEXT NOT NULL,

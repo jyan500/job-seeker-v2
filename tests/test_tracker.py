@@ -297,3 +297,16 @@ def test_match_rejection_company_name_variants(capsys):
     m = run(capsys, "match-rejection", "--company", "Gametime United", "--title", "Full Stack Engineer")
     assert [j["id"] for j in m["exact"]] == [jid]
     assert len(m["company_only"]) == 1
+
+
+def test_email_thread_cache(capsys):
+    jid = _applied(capsys)
+    run(capsys, "mark-rejected", str(jid), "--on", "2026-11-30", "--thread", "rej1")
+    r = run(capsys, "unreviewed", "--threads", "a:1,b:1,rej1:1")
+    assert r["unreviewed"] == ["a", "b"] and r["already_reviewed"] == 1  # rejection threads count as reviewed
+    assert run(capsys, "mark-reviewed", "--items", "a:1:confirmation,b:2:other")["updated"] == 2
+    r = run(capsys, "unreviewed", "--threads", "a:1,b:2,c:1")
+    assert r["unreviewed"] == ["c"]
+    # a new message in an already-reviewed thread makes it reviewable again
+    assert run(capsys, "unreviewed", "--threads", "a:2")["unreviewed"] == ["a"]
+    assert "error" in run(capsys, "mark-reviewed", "--items", "a:1:bogus")
