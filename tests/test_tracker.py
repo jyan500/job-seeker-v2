@@ -1,4 +1,5 @@
 import json
+from datetime import date, timedelta
 import sys
 from pathlib import Path
 
@@ -184,7 +185,7 @@ def test_reapply_allowed_after_six_months(capsys):
 
 def test_recent_application_blocks(capsys):
     run(capsys, "add", "--source", "glassdoor", "--job-id", "2", "--company", "Superhuman",
-        "--title", "Software Engineer, Full-Stack", "--status", "applied", "--applied-on", "2026-05-18")
+        "--title", "Software Engineer, Full-Stack", "--status", "applied", "--applied-on", (date.today() - timedelta(days=30)).isoformat())
     r = run(capsys, "check", "--company", "Superhuman", "--title", "Software Engineer, Full-Stack")
     assert r["duplicate"] and r["match_reason"] == "same company + title"
 
@@ -243,3 +244,56 @@ def test_add_respects_reapply_window(capsys):
     r = run(capsys, "add", "--source", "linkedin", "--job-id", "5", "--company", "Acme",
             "--title", "Software Engineer", "--status", "applied", "--applied-on", "2026-11-01")
     assert r["added"] is False
+
+
+def _applied(capsys, company="Acme", title="Software Engineer"):
+    r = run(capsys, "add", "--source", "linkedin", "--company", company, "--title", title,
+            "--status", "applied", "--applied-on", "2026-11-20", "--work-type", "remote")
+    return r["id"]
+
+
+def test_rejection_flow(capsys):
+    jid = _applied(capsys)
+    other = _applied(capsys, "Acme", "Data Engineer")
+    m = run(capsys, "match-rejection", "--company", "Acme, Inc.", "--title", "Software Engineer (Remote)", "--thread", "t1")
+    assert [j["id"] for j in m["exact"]] == [jid]
+    assert [j["id"] for j in m["company_only"]] == [other]
+    r = run(capsys, "mark-rejected", str(jid), "--on", "2026-11-30", "--thread", "t1")
+    assert r["updated"] and r["job"]["status"] == "rejected" and r["job"]["rejected_at"] == "2026-11-30"
+    # the same email is never processed twice, and rejected jobs are no longer candidates
+    m = run(capsys, "match-rejection", "--company", "Acme", "--title", "Software Engineer", "--thread", "t1")
+    assert m["already_processed"]
+    m = run(capsys, "match-rejection", "--company", "Acme", "--title", "Software Engineer")
+    assert m["exact"] == []
+    # rejected jobs still block re-applying within 6 months
+    c = run(capsys, "check", "--company", "Acme", "--title", "Software Engineer")
+    assert c["duplicate"]
+    # only applied jobs can be rejected
+    assert not run(capsys, "mark-rejected", str(jid))["updated"]
+
+
+def test_rejection_sheet_logging(capsys):
+    jid = _applied(capsys)
+    run(capsys, "mark-logged", str(jid), "--row", "50")
+    run(capsys, "mark-rejected", str(jid), "--on", "2026-11-30")
+    todo = run(capsys, "rejections-to-log")
+    assert [r["sheet_row"] for r in todo["rows"]] == [50] and todo["set_column_E_to"] == "Rejected"
+    assert run(capsys, "mark-rejection-logged", str(jid))["updated"]
+    assert run(capsys, "rejections-to-log")["rows"] == []
+
+
+def test_unlogged_rejected_job_gets_rejected_row(capsys):
+    jid = _applied(capsys)
+    run(capsys, "mark-rejected", str(jid), "--on", "2026-11-30")
+    row = run(capsys, "sheet-row", str(jid))
+    assert row["cells"]["E"] == "Rejected" and row["copy_format_from"]["E"] == "I4"
+    assert [r["id"] for r in run(capsys, "unlogged")["rows"]] == [jid]
+
+
+def test_match_rejection_company_name_variants(capsys):
+    jid = _applied(capsys, "Gametime", "Full Stack Engineer")
+    _applied(capsys, "Gametime", "Front End Engineer")
+    _applied(capsys, "Game", "Full Stack Engineer")  # "game" is not a whole-word prefix match for gametime
+    m = run(capsys, "match-rejection", "--company", "Gametime United", "--title", "Full Stack Engineer")
+    assert [j["id"] for j in m["exact"]] == [jid]
+    assert len(m["company_only"]) == 1

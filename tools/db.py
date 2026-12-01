@@ -49,6 +49,9 @@ JOB_COLUMNS_V2 = {
     "site_label": "TEXT",          # link text for the sheet's Site column, e.g. "Greenhouse"
     "resume_file": "TEXT",         # set only when a non-default resume was used
     "sheet_row": "INTEGER",        # Google Sheet row the application was logged to
+    "rejected_at": "TEXT",         # date of the rejection email (YYYY-MM-DD)
+    "rejection_thread": "TEXT",    # Gmail thread id of the rejection email (dedups re-scans)
+    "rejection_logged": "INTEGER NOT NULL DEFAULT 0",  # 1 once the sheet's column E says Rejected
 }
 
 

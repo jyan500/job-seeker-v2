@@ -10,7 +10,11 @@ Usage examples:
   python tools/tracker.py list --status needs_review
   python tools/tracker.py sheet-row 7          # what to type into the Google Sheet for job 7
   python tools/tracker.py mark-logged 7 --row 1802
-  python tools/tracker.py unlogged             # applied jobs not yet in the sheet
+  python tools/tracker.py unlogged             # applied/rejected jobs not yet in the sheet
+  python tools/tracker.py match-rejection --company Acme --title "Software Engineer" --thread 1a2b
+  python tools/tracker.py mark-rejected 7 --on 2026-11-30 --thread 1a2b
+  python tools/tracker.py rejections-to-log    # rejected jobs whose sheet row still says No Response
+  python tools/tracker.py mark-rejection-logged 7
 """
 from __future__ import annotations
 
@@ -24,13 +28,14 @@ from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from db import DATA_DIR, connect  # noqa: E402
 
-STATUSES = ("seen", "applied", "skipped", "needs_review", "blocked", "failed")
+STATUSES = ("seen", "applied", "rejected", "skipped", "needs_review", "blocked", "failed")
 WORK_TYPES = ("remote", "hybrid", "onsite")
 
 # Legend cells in the user's sheet whose formatting (fill colour) is copied
 # onto new rows. Overridable via criteria.yaml -> sheet.format_cells.
 DEFAULT_FORMAT_CELLS = {
     "remote": "H1", "hybrid": "H2", "onsite": "H3", "contract": "H4", "no_response": "I5",
+    "rejected": "I4",
 }
 ATS_LABELS = [
     ("greenhouse.io", "Greenhouse"), ("lever.co", "Lever"), ("ashbyhq.com", "Ashby"),
@@ -160,6 +165,7 @@ def load_sheet_config() -> dict:
 def build_sheet_row(job: dict, format_cells: dict | None = None) -> dict:
     fmt = {**DEFAULT_FORMAT_CELLS, **(format_cells or {})}
     work_type = job.get("work_type")
+    rejected = job.get("status") == "rejected"
     parts = [short_title(job["title"])]
     if work_type in ("hybrid", "onsite") and job.get("location"):
         parts.append(job["location"])
@@ -193,9 +199,9 @@ def build_sheet_row(job: dict, format_cells: dict | None = None) -> dict:
             "B": b_date,
             "C": {"text": link_text, "url": link_url},
             "D": job.get("resume_file") or "",
-            "E": "No Response",
+            "E": "Rejected" if rejected else "No Response",
         },
-        "copy_format_from": {"A": a_format, "E": fmt["no_response"]},
+        "copy_format_from": {"A": a_format, "E": fmt["rejected"] if rejected else fmt["no_response"]},
         "already_logged_row": job.get("sheet_row"),
         "warnings": warnings,
     }
@@ -391,8 +397,8 @@ def cmd_sheet_row(args, conn):
     job = _get_job(conn, args.id)
     if not job:
         return {"error": f"no job with id {args.id}"}
-    if job["status"] != "applied":
-        return {"error": f"job {args.id} has status {job['status']!r}; only applied jobs are logged"}
+    if job["status"] not in ("applied", "rejected"):
+        return {"error": f"job {args.id} has status {job['status']!r}; only applied or rejected jobs are logged"}
     return build_sheet_row(job, load_sheet_config().get("format_cells"))
 
 
@@ -405,9 +411,73 @@ def cmd_mark_logged(args, conn):
 def cmd_unlogged(args, conn):
     fmt = load_sheet_config().get("format_cells")
     rows = conn.execute(
-        "SELECT * FROM jobs WHERE status='applied' AND sheet_row IS NULL ORDER BY applied_at, id"
+        "SELECT * FROM jobs WHERE status IN ('applied','rejected') AND sheet_row IS NULL ORDER BY applied_at, id"
     ).fetchall()
     return {"rows": [build_sheet_row(dict(r), fmt) for r in rows]}
+
+
+def cmd_match_rejection(args, conn):
+    """Match a rejection email to the jobs we applied to. Read-only.
+
+    `exact` = same normalized company + title; `company_only` = same company, other
+    title (the email may omit or reword the role, so the caller must judge).
+    Only applied jobs are candidates; an unmatched email is ignored by the caller.
+    """
+    if args.thread:
+        seen = conn.execute(
+            "SELECT id, company, title FROM jobs WHERE rejection_thread=?", (args.thread,)
+        ).fetchone()
+        if seen:
+            return {"already_processed": True, "job": _row(seen), "exact": [], "company_only": []}
+    comp = norm_company(args.company)
+    title = norm_title(args.title) if args.title else None
+
+    def same_company(other: str) -> bool:
+        # Emails say "Gametime United" where the tracker has "Gametime": accept one
+        # name being a whole-word prefix of the other.
+        a, b = comp + " ", other + " "
+        return bool(comp and other) and (a.startswith(b) or b.startswith(a))
+
+    exact, company_only = [], []
+    for r in conn.execute("SELECT * FROM jobs WHERE status='applied' ORDER BY applied_at DESC, id DESC"):
+        job_comp, job_title = r["norm_key"].split("|", 1)
+        if not same_company(job_comp):
+            continue
+        (exact if title and job_title == title else company_only).append(_row(r))
+    return {"already_processed": False, "exact": exact, "company_only": company_only}
+
+
+def cmd_mark_rejected(args, conn):
+    job = _get_job(conn, args.id)
+    if not job:
+        return {"updated": False, "error": f"no job with id {args.id}"}
+    if job["status"] != "applied":
+        return {"updated": False, "error": f"job {args.id} has status {job['status']!r}; only applied jobs can be rejected"}
+    on = args.on or date.today().isoformat()
+    conn.execute(
+        "UPDATE jobs SET status='rejected', rejected_at=?, rejection_thread=?, "
+        "reason=COALESCE(?, reason), rejection_logged=0 WHERE id=?",
+        (on, args.thread, args.reason, args.id),
+    )
+    conn.commit()
+    return {"updated": True, "job": _get_job(conn, args.id)}
+
+
+def cmd_rejections_to_log(args, conn):
+    """Rejected jobs already in the sheet (with a row) whose column E still says No Response."""
+    fmt = load_sheet_config().get("format_cells") or {}
+    rej_cell = {**DEFAULT_FORMAT_CELLS, **fmt}["rejected"]
+    rows = conn.execute(
+        "SELECT id, company, title, sheet_row, rejected_at FROM jobs "
+        "WHERE status='rejected' AND sheet_row IS NOT NULL AND rejection_logged=0 ORDER BY sheet_row"
+    ).fetchall()
+    return {"set_column_E_to": "Rejected", "copy_format_from": rej_cell, "rows": [_row(r) for r in rows]}
+
+
+def cmd_mark_rejection_logged(args, conn):
+    cur = conn.execute("UPDATE jobs SET rejection_logged=1 WHERE id=? AND status='rejected'", (args.id,))
+    conn.commit()
+    return {"updated": cur.rowcount > 0, "id": args.id}
 
 
 def cmd_list(args, conn):
@@ -457,6 +527,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("mark-logged"); sp.add_argument("id", type=int)
     sp.add_argument("--row", type=int, required=True); sp.set_defaults(fn=cmd_mark_logged)
     sp = sub.add_parser("unlogged"); sp.set_defaults(fn=cmd_unlogged)
+
+    sp = sub.add_parser("match-rejection")
+    sp.add_argument("--company", required=True); sp.add_argument("--title")
+    sp.add_argument("--thread", help="Gmail thread id; reports already_processed if seen before")
+    sp.set_defaults(fn=cmd_match_rejection)
+    sp = sub.add_parser("mark-rejected"); sp.add_argument("id", type=int)
+    sp.add_argument("--on", help="YYYY-MM-DD date of the rejection email")
+    sp.add_argument("--thread"); sp.add_argument("--reason"); sp.set_defaults(fn=cmd_mark_rejected)
+    sp = sub.add_parser("rejections-to-log"); sp.set_defaults(fn=cmd_rejections_to_log)
+    sp = sub.add_parser("mark-rejection-logged"); sp.add_argument("id", type=int)
+    sp.set_defaults(fn=cmd_mark_rejection_logged)
 
     sp = sub.add_parser("count-today"); sp.set_defaults(fn=cmd_count_today)
     sp = sub.add_parser("report"); sp.add_argument("--since"); sp.set_defaults(fn=cmd_report)

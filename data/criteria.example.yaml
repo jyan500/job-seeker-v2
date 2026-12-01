@@ -31,3 +31,4 @@ sheet:
     onsite: "H3"        # blue ("In Person")
     contract: "H4"      # purple, overrides remote/hybrid/onsite
     no_response: "I5"   # magenta "No Response" for column E
+    rejected: "I4"      # pink "Rejected" for column E
