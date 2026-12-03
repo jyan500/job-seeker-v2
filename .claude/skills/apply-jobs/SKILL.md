@@ -22,9 +22,15 @@ All helper commands are run from the project root and print JSON:
 4. Open each board you'll use. If LinkedIn, Glassdoor or Jobright shows a login page, skip that board for this run, keep its login tab open, and list it in the final report as "login needed". Continue with the other boards. Do not type the user's credentials for the job boards themselves.
 
 ## 0b. Run to completion
-Work through every board and every page of results before reporting. Don't stop to ask questions or report partway. Return to the user only when (a) all boards are fully searched and every collected job is handled or the daily cap is reached, or (b) an unrecoverable error stops the run (browser disconnected, tracker or sheet tooling broken, all boards blocked). A single job that can't be completed is not an error: handle it as below and continue.
+Work through every board and every page of results before reporting. Don't stop to ask questions or report partway. Return to the user only when (a) all boards are fully searched and every collected job is handled or the daily cap is reached, (b) an unrecoverable error stops the run (browser disconnected, tracker or sheet tooling broken, all boards blocked), or (c) the review limit is reached (see below). A single job that can't be completed is not an error: handle it as below and continue.
 
 Any job that can't be applied to automatically (captcha, email or code verification, unanswerable required question, "I agree" checkbox, resume upload not possible, form that won't submit, unclear industry) gets set to `needs_review` (use `blocked` or `failed` only if `needs_review` doesn't fit, and leave its tab open too) with a specific reason. Leave its tab open with the form as far as it got, then move on to the next job. Record the tab's title and URL for the final report.
+
+**Review limit (8 open tabs).** At most 8 unapplied jobs may be waiting for the user with their tabs open (`needs_review`, plus any `blocked`/`failed` job whose tab was left open, including ones from earlier runs). Count them after each job that is left open. On reaching 8:
+1. Stop searching and applying. Log any applied jobs that aren't in the sheet yet (step 6b).
+2. Note where the run is: board, search, results page, and collected jobs not handled yet.
+3. Run `python tools/notify.py "apply-jobs paused" "8 jobs need review"`, then list the 8 for the user as in step 8 (company, title, reason, URL, tab, and any drafted essay answers) and say where the run will resume.
+4. Wait. When the user says what they did with them, set each one to `applied` or `skipped`, log the applied ones (step 6b), close the finished tabs, and resume from the noted point. If some are still waiting, they keep counting towards the 8.
 
 ## 1. Search (one board at a time; order from `criteria.boards`)
 **Page through all results.** For each title × location search, go through every page of results (next page button, pagination links, or scrolling/"See more jobs" until no more load) until there are no further results or the results fall outside `posted_within_days`. Dedup and collect every card on every page before moving to the next search. Don't stop after the first page.
