@@ -1,11 +1,11 @@
 ---
 name: apply-jobs
-description: Search LinkedIn, Built In, Glassdoor and Jobright for software engineer jobs matching the user's profile and apply with their resume through the Claude in Chrome browser, skipping duplicates, pausing for email verification and captchas. Optional args - max=<n> to cap this run, boards=<comma list> to limit boards.
+description: Search Built In, Glassdoor and Jobright for software engineer jobs matching the user's profile and apply with their resume through the Claude in Chrome browser, skipping duplicates, pausing for email verification and captchas. Optional args - max=<n> to cap this run, boards=<comma list> to limit boards.
 ---
 
 # Apply to matching jobs
 
-Arguments (optional, from `$ARGUMENTS`): `max=<n>` caps applications this run (default: whatever remains of the daily cap). `boards=linkedin,builtin,...` limits which boards run.
+Arguments (optional, from `$ARGUMENTS`): `max=<n>` caps applications this run (default: whatever remains of the daily cap). `boards=builtin,glassdoor,...` limits which boards run.
 
 All helper commands are run from the project root and print JSON:
 - `python tools/tracker.py ...`: dedup and the application log
@@ -19,7 +19,7 @@ All helper commands are run from the project root and print JSON:
    - If `resume.by_title` exists, then for each job use the first entry whose `match` appears (case-insensitive) in the job title, and otherwise the default. Note the resume used in the tracker `--reason` when it isn't the default.
 2. Run `python tools/tracker.py count-today`. Remaining = `daily_cap - applied_today` (and `max` if given). If remaining ≤ 0, report and stop.
 3. Before the first browser action, load the `anthropic-skills:chrome-browser` skill and follow it. Work only in tabs you open yourself and never touch the user's other tabs.
-4. Open each board you'll use. If LinkedIn, Glassdoor or Jobright shows a login page, skip that board for this run, keep its login tab open, and list it in the final report as "login needed". Continue with the other boards. Do not type the user's credentials for the job boards themselves.
+4. Open each board you'll use. If Glassdoor or Jobright shows a login page, skip that board for this run, keep its login tab open, and list it in the final report as "login needed". Continue with the other boards. Do not type the user's credentials for the job boards themselves.
 
 ## 0b. Run to completion
 Work through every board and every page of results before reporting. Don't stop to ask questions or report partway. Return to the user only when (a) all boards are fully searched and every collected job is handled or the daily cap is reached, (b) an unrecoverable error stops the run (browser disconnected, tracker or sheet tooling broken, all boards blocked), or (c) the review limit is reached (see below). A single job that can't be completed is not an error: handle it as below and continue.
@@ -35,7 +35,6 @@ Any job that can't be applied to automatically (captcha, email or code verificat
 ## 1. Search (one board at a time; order from `criteria.boards`)
 **Page through all results.** For each title × location search, go through every page of results (next page button, pagination links, or scrolling/"See more jobs" until no more load) until there are no further results or the results fall outside `posted_within_days`. Dedup and collect every card on every page before moving to the next search. Don't stop after the first page.
 
-- **LinkedIn**: Jobs search for each title × location. Filters: date posted (≤ `posted_within_days`), remote/hybrid per `criteria.remote`, experience level per `seniority`. Prefer "Easy Apply" postings but don't require them. The job ID is the number in `/jobs/view/<id>`.
 - **Built In** (builtin.com/jobs): search by title, apply the remote filter. The job ID is the trailing number in the job URL.
 - **Glassdoor**: Jobs search with title + location, filter by date posted. The job ID is the `jobListingId` / `jl=` value.
 - **Jobright** (jobright.ai): start with the recommended-jobs feed, then a keyword search. The job ID comes from the job URL. Record Jobright's match % in the reason as a hint only.
@@ -53,7 +52,7 @@ If a job is set to `needs_review` during the run, leave its browser tab open wit
 Open the posting and read the full description. Score it 0–100 against the profile and criteria:
 - title/seniority fit (25), required skills overlap (30), years of experience vs. required (15), location/remote fit (15), sponsorship/clearance/other hard requirements (10), salary vs. `min_salary` when listed (5)
 - Hard fails get a score of 0: sponsorship needed but not offered, a clearance requirement, an excluded company, keyword or industry, or an onsite-only role outside the target locations, or (when `criteria.remote_timezone_filter` is true) a remote role that requires you to live in or work the hours of a time zone other than `criteria.timezone` (e.g. "must be in US Eastern or Central time"). Remote roles open to Pacific, any US time zone, or unspecified are fine. Record these as `skipped` with the reason `time zone: requires <zone>`.
-- **Excluded industries** (`criteria.excluded_industries`: adult content, cannabis, gambling, crypto): before scoring, work out what the company actually does from the posting's About section, and from the company page if the posting doesn't say. Judge the business, not the tech stack. A frontend role at a cannabis marketplace, a live-streaming cam site, a sportsbook or a crypto exchange fails, however good the skills match. If you can't tell what the company does, look it up before applying. If it still isn't clear, mark `needs_review` rather than guessing. Record it as `skipped` with the reason `excluded industry: <which>`, and add the company to `criteria.excluded_companies` so other boards skip it on sight.
+- **Excluded industries** (`criteria.excluded_industries`: adult content, cannabis, gambling, crypto, smoking): before scoring, work out what the company actually does from the posting's About section, and from the company page if the posting doesn't say. Judge the business, not the tech stack. A frontend role at a cannabis marketplace, a live-streaming cam site, a sportsbook or a crypto exchange fails, however good the skills match. If you can't tell what the company does, look it up before applying. If it still isn't clear, mark `needs_review` rather than guessing. Record it as `skipped` with the reason `excluded industry: <which>`, and add the company to `criteria.excluded_companies` so other boards skip it on sight.
 
 Also work out from the posting:
 - **work type**: `remote`, `hybrid` or `onsite` (in-person). Use the posting's own label first, then the description. If it's genuinely unclear, use `onsite` when a single office location is listed.
@@ -70,7 +69,7 @@ Record it: `python tools/tracker.py add --source ... --job-id ... --company ... 
 If `add` returns `duplicate: true`, skip it.
 
 ## 4. Apply (score ≥ threshold)
-- **Easy Apply (LinkedIn / Glassdoor)**: go through the multi-step modal. When asked, upload the resume chosen in preflight (use its absolute path), or pick it if it's already uploaded. Fill fields from `profile.yaml`.
+- **Easy Apply (Glassdoor)**: go through the multi-step modal. When asked, upload the resume chosen in preflight (use its absolute path), or pick it if it's already uploaded. Fill fields from `profile.yaml`.
 - **External ATS** (from any board, including Jobright's "Apply" button): after landing on the employer site, run `python tools/tracker.py check --apply-url "<current url>"`. If it's a duplicate, mark this job `skipped` with reason "already applied via <existing>". Otherwise store the URL with `set-status <id> seen --apply-url "<url>"`.
 - **Account required**:
   1. `python tools/accounts.py get <current url>`
