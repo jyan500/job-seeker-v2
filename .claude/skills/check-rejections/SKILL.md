@@ -28,9 +28,13 @@ This also returns job-alert and recruiter-outreach mail (jobright.ai, cold recru
 
 `newer_than:<days>d -in:sent from:linkedin.com subject:("your application" OR "application to" OR "application update")`
 
+**D. Company senders whose subject has none of B's words** (a BNSF rejection came as "BNSF Railway-Job Inquiry"), caught by common phrases in the body:
+
+`newer_than:<days>d -in:sent -from:(greenhouse-mail.io OR ashbyhq.com OR lever.co OR rippling.com OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR gem.com OR applytojob.com OR linkedin.com OR indeed.com OR glassdoor.com OR handshake OR builtin.com OR nextdoor OR google.com OR jobright.ai) -subject:(application OR applying OR applied OR candidacy OR "your interest" OR "thank you" OR update OR role OR position) ("your application" OR "your interest in" OR "other candidates" OR "not selected" OR "move forward" OR "moving forward")`
+
 When a rejection or confirmation arrives from an ATS domain that none of these covers, add the domain to query A in this file.
 
-Merge the three result lists by thread id, then skip what has already been read:
+Merge the four result lists by thread id, then skip what has already been read:
 `python tools/tracker.py unreviewed --threads <id>:<messageCount>,<id>:<messageCount>,...`
 It returns the `unreviewed` ids, and only those get read. A thread whose `messageCount` grew since the last look comes back as unreviewed.
 
