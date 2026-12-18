@@ -16,7 +16,7 @@ Rejection wording varies too much for body keywords to be the filter (a real one
 
 **A. ATS senders** (most employers; the sender is a no-reply address, the company is in the body):
 
-`newer_than:<days>d -in:sent from:(greenhouse-mail.io OR ashbyhq.com OR lever.co OR rippling.com OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR bamboohr.com OR workable.com OR gem.com OR dover.com OR wellfound.com OR cs-recruiters.com OR breezy.hr OR recruitee.com OR teamtailor.com OR pinpointhq.com OR jazz.co OR applytojob.com OR hire.trakstar.com)`
+`newer_than:<days>d -in:sent from:(greenhouse-mail.io OR ashbyhq.com OR lever.co OR rippling.com OR myworkday.com OR workday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR bamboohr.com OR workable.com OR gem.com OR dover.com OR wellfound.com OR cs-recruiters.com OR breezy.hr OR recruitee.com OR teamtailor.com OR pinpointhq.com OR jazz.co OR applytojob.com OR hire.trakstar.com OR dayforce.com)`
 
 **B. Company or recruiter senders** (Invoca, Otter, Figma, Tesla, and so on):
 
